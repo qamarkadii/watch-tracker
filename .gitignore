@@ -1,0 +1,6 @@
+watch-tracker-backup-*.json
+*.zip
+.env
+node_modules/
+# private dev log, kept locally only
+CHECKPOINT.md

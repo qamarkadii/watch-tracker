@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>My library · Watch Tracker</title>
+  <link rel="stylesheet" href="../shared.css">
+  <link rel="stylesheet" href="library.css">
+  <script src="../theme.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a href="#" class="home-link"><h1 class="tglow"><img class="logo" src="../../icons/logo-256.png" alt="" width="34" height="34"> My library</h1></a>
+    <div class="tools">
+      <input type="search" id="search" placeholder="Search your library" aria-label="Search your library">
+      <a class="btn" href="#calendar">Calendar</a>
+      <a class="btn" href="#stats">Stats</a>
+      <button type="button" id="settings">Settings</button>
+      <button class="theme-switch" type="button" aria-label="Switch look">☀</button>
+    </div>
+  </header>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <main id="view"></main>
+  <footer class="muted small">
+    Everything here is stored only in this browser. Export a backup now and then in Settings: removing the extension deletes its data.<br>
+    This product uses the TMDB API but is not endorsed or certified by TMDB. Anime data from AniList.
+  </footer>
+  <script type="module" src="library.js"></script>
+</body>
+</html>

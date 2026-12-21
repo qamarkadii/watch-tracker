@@ -1,0 +1,88 @@
+[
+  {
+    "note": "REAL page (Dec 21 screenshot): address and tab title as shown; heading = the player's top bar text as it appears on screen.",
+    "url": "https://faselplus.ac/watch/18106?season_id=18272&episode_id=18293",
+    "tabTitle": "Fasel+",
+    "heading": "Modern Family الموسم 4 الحلقة 14",
+    "expect": {
+      "rawTitle": "Modern Family",
+      "kind": "series",
+      "season": 4,
+      "episode": 14
+    }
+  },
+  {
+    "note": "MADE-UP example (common Arabic streaming title style). Replace these with real pages from step 0.",
+    "url": "https://faselplus.ac/watch/12345",
+    "tabTitle": "مسلسل Breaking Bad الموسم 2 الحلقة 5 مترجمة - فاصل بلس",
+    "heading": "",
+    "expect": {
+      "rawTitle": "Breaking Bad",
+      "kind": "series",
+      "season": 2,
+      "episode": 5
+    }
+  },
+  {
+    "note": "MADE-UP example: anime, no season given, Arabic title words",
+    "url": "https://faselplus.ac/watch/2001",
+    "tabTitle": "انمي One Piece الحلقة 1071 مترجمة | فاصل بلس",
+    "heading": "",
+    "expect": {
+      "rawTitle": "One Piece",
+      "kind": "anime",
+      "season": 1,
+      "episode": 1071
+    }
+  },
+  {
+    "note": "MADE-UP example: movie with year",
+    "url": "https://faselplus.ac/watch/777",
+    "tabTitle": "فيلم Inception 2010 مترجم اون لاين - فاصل بلس",
+    "heading": "",
+    "expect": {
+      "rawTitle": "Inception",
+      "kind": "movie",
+      "season": null,
+      "episode": null,
+      "year": 2010
+    }
+  },
+  {
+    "note": "MADE-UP example: Arabic ordinal season, Arabic-Indic digits, heading preferred over tab title",
+    "url": "https://faselplus.ac/watch/31",
+    "tabTitle": "فاصل بلس",
+    "heading": "مسلسل الهيبة الموسم الثاني الحلقة ٣",
+    "expect": {
+      "rawTitle": "الهيبة",
+      "kind": "series",
+      "season": 2,
+      "episode": 3
+    }
+  },
+  {
+    "note": "MADE-UP example: English SxxEyy style",
+    "url": "https://faselplus.ac/watch/99",
+    "tabTitle": "Frieren S01E12 - FaselPlus",
+    "heading": "",
+    "expect": {
+      "rawTitle": "Frieren",
+      "kind": "series",
+      "season": 1,
+      "episode": 12
+    }
+  },
+  {
+    "note": "MADE-UP example: final episode marker",
+    "url": "https://faselplus.ac/watch/100",
+    "tabTitle": "مسلسل Dark الموسم 3 الحلقة 8 والأخيرة مترجمة",
+    "heading": "",
+    "expect": {
+      "rawTitle": "Dark",
+      "kind": "series",
+      "season": 3,
+      "episode": 8,
+      "isFinal": true
+    }
+  }
+]

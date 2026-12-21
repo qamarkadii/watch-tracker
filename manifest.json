@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Watch Tracker",
+  "version": "1.0.0",
+  "description": "Logs what I watch on FaselPlus, keeps my 1-5 star ratings, picks what to watch next. Everything stays in this browser.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://faselplus.ac/*",
+    "https://*.faselplus.ac/*",
+    "https://api.themoviedb.org/*",
+    "https://graphql.anilist.co/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://faselplus.ac/*",
+        "https://*.faselplus.ac/*"
+      ],
+      "js": [
+        "src/reader/site-reader.js",
+        "src/content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "src/options/options.html",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

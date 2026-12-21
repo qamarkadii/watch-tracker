@@ -1,0 +1,12 @@
+{
+  "name": "watch-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Brave/Chrome extension that logs what you watch on FaselPlus, keeps half-star ratings and recommends what to watch next.",
+  "scripts": {
+    "test": "node tests/reader.test.mjs && node tests/db.check.mjs && node tests/background.check.mjs && node tests/history-import.check.mjs && node tests/rate-card.check.mjs && node tests/ui-render.check.mjs library && node tests/ui-render.check.mjs popup && node tests/ui-render.check.mjs options"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}
