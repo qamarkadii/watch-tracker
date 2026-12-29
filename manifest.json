@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Watch Tracker",
-  "version": "1.0.0",
+  "version": "1.2.3",
   "description": "Logs what I watch on FaselPlus, keeps my 1-5 star ratings, picks what to watch next. Everything stays in this browser.",
   "permissions": [
     "storage",

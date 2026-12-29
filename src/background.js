@@ -1,7 +1,8 @@
 // background.js — the service worker. It has no page; it wakes when a message comes in.
 import { ensureSchema, recordWatch, slug, getAll, getTitle, patchTitle, putTitle, importHistory } from "./db.js";
-import { enrich, META_V, similarity } from "./meta/match.js";
-import { getToken } from "./meta/tmdb.js";
+import { enrich, META_V } from "./meta/match.js";
+import { getToken, search as tmdbSearch } from "./meta/tmdb.js";
+import { loadSiteInfo, findOnSite, searchLink, homeLink, pickLink, siteId, sameTitle } from "./recs/availability.js";
 
 const RETRY_UNMATCHED_MS = 7 * 24 * 3600 * 1000;
 
@@ -54,16 +55,12 @@ chrome.runtime.onInstalled.addListener(() => { ensureSchema(); setupAlarm(); });
 chrome.runtime.onStartup.addListener(() => setupAlarm());
 
 // --- plan to watch: a planned title you start on the site joins its existing entry ----------
-// (the plan was saved under TMDB's name; the site may spell it a little differently)
+// (the plan was saved under TMDB's name; the site may write it a little differently). Only the same
+// name joins: a sequel ("Angry Birds 2", "Aliens") is a film of its own.
 async function joinPlanned(info) {
   if (!info?.rawTitle || await getTitle(info.key)) return info;
-  const plans = (await getAll()).filter(t => t.status === "plan");
-  let best = null, bestScore = 0;
-  for (const t of plans) {
-    const s = Math.max(similarity(info.rawTitle, t.rawTitle), similarity(info.rawTitle, t.meta?.name || ""));
-    if (s > bestScore) { best = t; bestScore = s; }
-  }
-  return best && bestScore >= 0.9 ? { ...info, key: best.key } : info;
+  const plan = (await getAll()).find(t => t.status === "plan" && [t.rawTitle, t.meta?.name].some(n => sameTitle(info.rawTitle, n)));
+  return plan ? { ...info, key: plan.key } : info;
 }
 
 // --- new episode alerts -------------------------------------------------------------------
@@ -163,6 +160,60 @@ async function askRating(tabId, t, info) {
   }, { frameId: 0 });
 }
 
+// --- open a title on FaselPlus ---------------------------------------------------------------
+// Known title: open its page, where content.js follows the play button. Otherwise open the site's Browse page and leave a short-lived note for that
+// one tab; content.js reads the note, reads the lists for its year, and goes to the matching link.
+// (Browse comes first because the site's own search returned nothing on Dec 29, 2026.)
+const SITE_URL = /^https:\/\/([\w-]+\.)*faselplus\.ac\//i;
+const OPEN_FOR_MS = 6 * 60 * 1000;
+const openKey = tabId => "open:" + tabId;
+
+async function openOnSite({ names, url, year, kind = "movie", key = null }) {
+  names = (names || []).filter(n => typeof n === "string" && n.trim());
+  const site = await loadSiteInfo();
+  const known = [url, findOnSite(names, site.catalogue)?.url].filter(u => SITE_URL.test(u || "")).map(siteId).find(Boolean);
+  if (known) { await openWithNote(known.page, { names, kind, play: known }); return { how: "direct" }; }
+  if (!names.length) return { how: "none" };
+  if (!year && kind !== "anime" && await getToken()) {      // picks don't carry a year: ask TMDB
+    const found = await tmdbSearch(names[0], kind).catch(() => []);
+    year = found.find(c => c.year && c.names.some(n => sameTitle(n, names[0])))?.year || null;
+  }
+  const start = year ? new URL("/explore", site.siteOrigin || "https://www.faselplus.ac/").href : searchLink(names[0], site) || homeLink(site);
+  await openWithNote(start, { names, year: year || null, kind, key, searched: false });
+  return { how: "search" };
+}
+// The note is saved before the site loads, so the page can't ask for it too early.
+async function openWithNote(url, task) {
+  const tab = await chrome.tabs.create({ url: "about:blank" });
+  await chrome.storage.session.set({ [openKey(tab.id)]: { ...task, at: Date.now() } });
+  await chrome.tabs.update(tab.id, { url });
+}
+async function openTask(tabId) {
+  const k = openKey(tabId);
+  const { [k]: task } = await chrome.storage.session.get(k);
+  if (task && Date.now() - task.at < OPEN_FOR_MS) return task;
+  if (task) await chrome.storage.session.remove(k);
+  return null;
+}
+async function openStep(tabId, msg) {
+  const task = await openTask(tabId);
+  if (!task) return null;
+  if (msg.step === "links") {
+    const hit = pickLink(task, msg.links || []);
+    const play = hit && SITE_URL.test(hit.url) && siteId(hit.url);
+    if (!play) return { task };
+    await chrome.storage.session.set({ [openKey(tabId)]: { ...task, play, at: Date.now() } });
+    const to = play.page;
+    const t = task.key && await getTitle(task.key);
+    if (t && !t.url) await patchTitle(t.key, { url: to });    // next time it opens straight away
+    return { task, url: to };
+  }
+  if (msg.step === "searched") await chrome.storage.session.set({ [openKey(tabId)]: { ...task, searched: true } });
+  if (msg.step === "stop") await chrome.storage.session.remove(openKey(tabId));
+  return { task };
+}
+chrome.tabs.onRemoved.addListener(tabId => { chrome.storage.session.remove(openKey(tabId)).catch(() => {}); });
+
 const CATALOGUE_MAX = 8000;
 async function mergeSite(msg) {
   const { catalogue = {} } = await chrome.storage.local.get("catalogue");
@@ -186,6 +237,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === "page" && sender.tab && sender.frameId === 0) {
     rememberPage(sender.tab.id, { info: msg.info, debug: msg.debug });
     return;
+  }
+  if (msg.type === "openOnSite" && !sender.url?.startsWith("http")) {   // only our own pages
+    openOnSite(msg).then(r => reply({ ok: true, ...r })).catch(e => reply({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === "openStep" && sender.tab && sender.frameId === 0) {
+    openStep(sender.tab.id, msg).then(reply).catch(() => reply(null));
+    return true;
   }
   if (msg.type === "watched") {
     onWatched(msg, sender).then(t => reply({ ok: true, title: t })).catch(e => reply({ ok: false, error: String(e) }));

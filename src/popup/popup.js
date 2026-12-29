@@ -1,6 +1,7 @@
 import { getTitle, getAll, ensureTitle, patchTitle, setSeen, nextEpisodeTag, parseTag } from "../db.js";
 import { el, starsEl, posterEl, backdropEl, bannerEl, barEl, segmented, tickSvg, pop, epLabel, agoLabel, dayLabel, KIND } from "../ui.js";
 import { seriesProgress } from "../recs/series.js";
+import { openOnSite, openWhat } from "../recs/availability.js";
 
 const main = document.getElementById("main");
 const SITE_RE = /^https:\/\/([\w-]+\.)*faselplus\.ac\//i;
@@ -70,7 +71,9 @@ async function render() {
         el("span", { class: "status", textContent: note }),
         el("span", { class: "big", textContent: last.lastSeen ? epLabel(last.lastSeen) : (last.status === "finished" ? "Finished" : "—") }),
         el("span", { class: "small muted", textContent: `Last watched ${agoLabel(last.lastAt)}` }))),
-      el("div", { class: "actions" }, el("button", { type: "button", textContent: "Open its page", onclick: () => libraryLink(`#title=${encodeURIComponent(last.key)}`) }))));
+      el("div", { class: "actions" },
+        el("button", { type: "button", class: "primary", textContent: "▶ Open on FaselPlus", onclick: () => openOnSite(openWhat(last)) }),
+        el("button", { type: "button", textContent: "Open its page", onclick: () => libraryLink(`#title=${encodeURIComponent(last.key)}`) }))));
   }
 
   // --- on FaselPlus but the page couldn't be read ---

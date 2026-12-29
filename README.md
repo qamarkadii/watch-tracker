@@ -36,6 +36,8 @@ recommendations. Instead of keeping a spreadsheet by hand, this extension watche
 |---|---|
 | **Automatic logging** | When a video passes 90%, the episode or film is saved. The site's player shows the title and "season x episode y" in Arabic or English; a small reader turns that into a show, season and episode. |
 | **Library** | Watching, Finished, Dropped, Plan to watch, Not rated. Posters, genres and episode counts from TMDB (movies and shows) and AniList (anime), matched by fuzzy title search with a confidence threshold. |
+| **Open on the site** | Press ▶ on a poster, pick or search result: the extension finds that title on the site, usually in a few seconds, and follows its play button. |
+| **Search** | The search box covers your library first, then any other movie or show on TMDB, each with ▶ and "Plan to watch". |
 | **Title pages** | Seasons and episodes with names and air dates; tick episodes one by one, a whole season, or "I've watched it all". |
 | **Half-star ratings** | 0.5 to 5 stars, in the popup, on title pages, and in a card that pops up over the player when something ends. |
 | **Movie series** | Harry Potter, Toy Story and any other TMDB collection: progress, next film, your average stars. |
@@ -64,7 +66,7 @@ flowchart LR
 ```
 
 - **No server, no account.** Data lives in `chrome.storage.local`; only title searches go to TMDB and AniList.
-- **No scraping.** The extension never sends extra requests to the streaming site. It only reads pages you open.
+- **No background crawling.** Logging only reads pages you open. The one time the extension asks the site for more is when you press ▶ on a title whose page it doesn't know yet: it then reads the site's own Browse lists for that year until it finds the name.
 - **Polite to the APIs.** AniList calls go through a queue (2.5 s apart, honours `Retry-After`); calendar data is cached for 12 hours.
 
 ## Project layout

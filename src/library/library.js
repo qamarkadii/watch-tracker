@@ -3,10 +3,10 @@
 import { getAll, getTitle, patchTitle, removeTitle, setSeen, nextEpisodeTag, addPlanned, parseTag, episodesSeen, setSeenMany, allAiredTags } from "../db.js";
 import { el, tickSvg, pop, starsEl, fmtRating, posterEl, backdropEl, bannerEl, barEl, segmented, epLabel, hours, dayLabel, agoLabel, KIND } from "../ui.js";
 import { recommend } from "../recs/score.js";
-import { normGenres } from "../recs/genres.js";
-import { loadSiteInfo, findOnSite, searchLink, homeLink } from "../recs/availability.js";
+import { normGenres, genresFromTmdbIds } from "../recs/genres.js";
+import { loadSiteInfo, findOnSite, openOnSite, openWhat, sameTitle } from "../recs/availability.js";
 import { seriesProgress, nextInSeries } from "../recs/series.js";
-import { season as tmdbSeason } from "../meta/tmdb.js";
+import { season as tmdbSeason, findAnything, getToken } from "../meta/tmdb.js";
 import { loadCalendar, iso } from "../recs/calendar.js";
 
 const view = document.getElementById("view");
@@ -46,15 +46,15 @@ function yearsLine(t) {
   return bits.filter(Boolean).join(" · ");
 }
 
-function siteButton(name, onSite, site, cls = "avail") {
-  if (onSite) return el("a", { class: `${cls} on`, href: onSite.url, target: "_blank", textContent: "✓ On FaselPlus" });
-  return el("button", { type: "button", class: `${cls} off`, textContent: "Search on FaselPlus", onclick: async () => {
-    const link = searchLink(name, site);
-    if (link) return chrome.tabs.create({ url: link });
-    try { await navigator.clipboard.writeText(name); } catch {}
-    chrome.tabs.create({ url: homeLink(site) });
-    showToast(`"${name}" copied: paste it into FaselPlus's search`);
-  } });
+async function openTitle(what) {
+  const r = await openOnSite(what).catch(() => null);
+  if (!r?.ok) showToast("Couldn't open it. Reload the extension and try again.");
+}
+
+
+function siteButton(what, onSite, cls = "avail") {
+  if (onSite) return el("button", { type: "button", class: `${cls} on`, textContent: "✓ On FaselPlus", onclick: () => openTitle({ ...what, url: what.url || onSite.url }) });
+  return el("button", { type: "button", class: `${cls} off`, textContent: "▶ Open on FaselPlus", onclick: () => openTitle(what) });
 }
 
 async function fixMatch(t) {
@@ -119,7 +119,10 @@ function tile(t) {
   return el("div", { class: "tile", role: "link", tabIndex: 0,
       onclick: () => { location.hash = `title=${encodeURIComponent(t.key)}`; },
       onkeydown: e => { if (e.key === "Enter") location.hash = `title=${encodeURIComponent(t.key)}`; } },
-    posterEl(t.meta?.poster, 150, 225, "lift"),
+    el("div", { class: "pwrap lift" },
+      posterEl(t.meta?.poster, 150, 225),
+      el("button", { type: "button", class: "check tplay", textContent: "▶", title: "Open on FaselPlus", ariaLabel: `Open ${nameOf(t)} on FaselPlus`,
+        onclick: e => { e.stopPropagation(); openTitle(openWhat(t)); }, onkeydown: e => e.stopPropagation() })),
     el("div", { class: "nm", textContent: nameOf(t), title: nameOf(t) }),
     t.rating ? starsEl(t.rating, null, { mini: true }) : el("div", { class: "sub", textContent: sub }));
 }
@@ -175,8 +178,38 @@ async function picks(all) {
   return { recs, total, onlyOnSite, site };
 }
 
-function pickCard(r, site) {
-  const reason = r.series ? r.because : r.becauseRated ? `Because you gave ${r.because} ${fmtRating(r.becauseRated)} stars` : `Because you watched ${r.because}`;
+const pickWhat = r => ({ names: [r.name], year: r.year, kind: r.isAnime ? "anime" : r.type === "tv" ? "series" : r.type, genres: r.genres });
+
+// Movies and shows that aren't in your library, for the search box.
+const foundFor = new Map();        // what was typed -> results, so a redraw doesn't ask TMDB again
+function moreResults(q, all) {
+  const box = el("div", {}, el("p", { class: "small muted", textContent: "Searching…" }));
+  const message = text => box.replaceChildren(el("p", { class: "small muted", textContent: text }));
+  const show = list => {
+    const mine = r => all.some(t => (t.match?.source === "tmdb" && t.match.type === r.type && t.match.id === r.id)
+      || ((t.kind === "movie") === (r.type === "movie") && sameTitle(nameOf(t), r.name) && (!t.meta?.year || !r.year || Math.abs(t.meta.year - r.year) <= 1)));
+    const today = iso(new Date());
+    const cards = list.filter(r => !mine(r)).slice(0, 12).map(r => pickCard({ ...r, found: true, genres: genresFromTmdbIds(r.genreIds),
+      reason: r.date && r.date > today ? `Not out yet: ${dayLabel(Date.parse(r.date))} ${r.year}` : r.year ? String(r.year) : "Year unknown" }));
+    if (cards.length) box.replaceChildren(el("div", { class: "foryou-grid" }, ...stagger(cards)));
+    else message("Nothing else found with that name.");
+  };
+  if (foundFor.has(q)) show(foundFor.get(q));
+  else setTimeout(async () => {                             // wait until you stop typing
+    if (search.value.trim().toLowerCase() !== q) return;
+    try {
+      if (!await getToken()) return message("Add your TMDB key in Settings to search for movies and shows outside your library.");
+      const list = await findAnything(q);
+      if (foundFor.size > 50) foundFor.clear();
+      foundFor.set(q, list);
+      show(list);
+    } catch (e) { message(`Couldn't search: ${e.message}`); }
+  }, 400);
+  return el("section", {}, el("div", { class: "sec-head" }, el("h2", { textContent: "Not in your library" })), box);
+}
+
+function pickCard(r) {
+  const reason = r.found ? r.reason : r.series ? r.because : r.becauseRated ? `Because you gave ${r.because} ${fmtRating(r.becauseRated)} stars` : `Because you watched ${r.because}`;
   const plan = el("button", { type: "button", class: "btn", textContent: "+ Plan to watch", onclick: async () => {
     await quietly(() => addPlanned({ name: r.name, type: r.type, source: r.source, id: r.id, poster: r.poster, genres: r.genres }));
     plan.textContent = "✓ On your list"; plan.disabled = true;
@@ -190,9 +223,10 @@ function pickCard(r, site) {
       el("div", {}, el("span", { class: "chip", textContent: r.type === "tv" ? "Show" : r.type === "anime" ? "Anime" : "Movie" }), " ",
         ...r.genres.slice(0, 2).flatMap(g => [el("span", { class: "chip", textContent: g }), " "])),
       el("div", { class: "small muted", textContent: reason }),
-      siteButton(r.name, r.onSite, site),
+      r.found ? el("div", {}, el("button", { type: "button", class: "primary", textContent: "▶ Open on FaselPlus", ariaLabel: `Open ${r.name} on FaselPlus`, onclick: () => openTitle(pickWhat(r)) }))
+        : siteButton(pickWhat(r), r.onSite),
       el("div", { class: "acts" }, plan,
-        el("button", { type: "button", class: "link small muted", textContent: "Not interested", onclick: async () => {
+        r.found ? null : el("button", { type: "button", class: "link small muted", textContent: "Not interested", onclick: async () => {
           const { hiddenRecs = [] } = await chrome.storage.local.get("hiddenRecs");
           hiddenRecs.push({ key: r.key, name: r.name, genres: r.genres, at: Date.now() });
           card.classList.add("fadeout");
@@ -207,7 +241,7 @@ async function home(all) {
   const match = t => !q || nameOf(t).toLowerCase().includes(q) || t.rawTitle.toLowerCase().includes(q);
   const out = [];
 
-  if (!all.length) {
+  if (!all.length && !q) {
     out.push(el("p", { class: "empty muted", textContent: "Nothing logged yet. Watch something on FaselPlus and it shows up here once you pass 90% of it." }));
     return out;
   }
@@ -222,10 +256,10 @@ async function home(all) {
   const grid = items.length ? el("div", { class: "poster-grid" }, ...stagger(items.map(tile), 25))
     : el("p", { class: "empty muted", textContent: q ? `Nothing in your library matches "${search.value.trim()}".` : "Nothing here yet." });
   out.push(el("section", {},
-    el("div", { class: "sec-head" }, el("h2", { textContent: q ? "Search results" : "Your library" }),
+    el("div", { class: "sec-head" }, el("h2", { textContent: q ? "In your library" : "Your library" }),
       q ? null : pills(all, id => { filter = id; const g = document.getElementById("libgrid"); if (g) g.classList.add("fadeout"); setTimeout(() => render(true), 150); })),
     el("div", { id: "libgrid" }, grid)));
-  if (q) return out;
+  if (q) return [...out, moreResults(q, all)];
 
   const { collections = {} } = await chrome.storage.local.get("collections");
   const series = seriesProgress(all, collections);
@@ -240,7 +274,7 @@ async function home(all) {
     " Only what I've seen on FaselPlus");
   const body = !total ? el("p", { class: "empty muted", textContent: "No picks yet. Add your TMDB key in Settings and rate a few titles." })
     : !recs.length ? el("p", { class: "empty muted", textContent: "None of your picks has been seen on FaselPlus yet. Browse the site's home page and categories, or turn the filter off." })
-    : el("div", { class: "foryou-grid" }, ...stagger(shown.map(r => pickCard(r, site))));
+    : el("div", { class: "foryou-grid" }, ...stagger(shown.map(pickCard)));
   out.push(el("section", {},
     el("div", { class: "sec-head" }, el("h2", { textContent: "For you" }), toggle),
     body,
@@ -276,7 +310,6 @@ async function titlePage(key) {
   const m = t.meta || {};
   const site = await loadSiteInfo();
   const onSite = findOnSite([nameOf(t), t.rawTitle], site.catalogue);
-  const openUrl = t.url || onSite?.url;
 
   const check = el("button", { type: "button", class: "check" + (t.status === "finished" ? "" : " outline"), title: t.status === "finished" ? "Finished (click to undo)" : "Mark as finished",
     ariaLabel: t.status === "finished" ? "Finished, click to undo" : "Mark as finished" }, tickSvg());
@@ -288,7 +321,7 @@ async function titlePage(key) {
     showToast(done ? `${nameOf(t)} marked as finished` : `${nameOf(t)} moved back`);
     setTimeout(() => render(true), 400);
   };
-  const play = openUrl ? el("a", { class: "check", href: openUrl, target: "_blank", title: "Open on FaselPlus", ariaLabel: "Open on FaselPlus", textContent: "▶" }) : null;
+  const play = el("button", { type: "button", class: "check", title: "Open on FaselPlus", ariaLabel: "Open on FaselPlus", textContent: "▶", onclick: () => openTitle(openWhat(t)) });
 
   const seenCount = episodesSeen(t);
   const third = isShow(t) ? statBox("Episodes seen", m.totalEpisodes && seenCount <= m.totalEpisodes ? `${seenCount} / ${m.totalEpisodes}` : String(seenCount))
@@ -319,7 +352,7 @@ async function titlePage(key) {
         statBox(t.status === "plan" ? "Added" : "Last watched", dayLabel(t.lastAt || t.plannedAt) || "—")),
       status,
       overview, more,
-      el("div", { class: "small" }, siteButton(nameOf(t), onSite, site)),
+      el("div", { class: "small" }, siteButton(openWhat(t), onSite)),
       t.needsMatch ? el("div", { class: "small", style: "color:var(--warn)", textContent: "Not sure which title this is yet, so no details. Use Fix match and paste its TMDB or AniList page." }) : null,
       t.detailsError && !t.meta ? el("div", { class: "small", style: "color:var(--warn)", textContent: `Couldn't get details: ${t.detailsError}` }) : null,
       el("div", { class: "dlinks small" },
@@ -474,7 +507,7 @@ async function seriesPage(id) {
         el("span", { class: "small muted", textContent: !p.released ? `Coming ${p.date || "later"}`
           : p.watched ? `${p.year || ""} · Watched` : p.isNext ? `${p.year || ""} · Up next${onSite ? " · on FaselPlus" : ""}` : `${p.year || ""} · Not watched yet` })),
       p.rating ? starsEl(p.rating, null, { mini: true }) : null,
-      p.released && !p.watched ? siteButton(p.name, onSite, site) : null,
+      p.released && !p.watched ? siteButton({ names: [p.name], year: p.year, kind: "movie", genres: genresFromTmdbIds(p.genreIds) }, onSite) : null,
       circ);
   }), 30));
 

@@ -11,7 +11,7 @@ globalThis.chrome = {
   runtime: { onInstalled: on("installed"), onStartup: on("startup"), onMessage: on("message"), getURL: p => `ext://${p}` },
   alarms: { async get(n) { return alarms[n]; }, create(n, o) { alarms[n] = o; }, onAlarm: on("alarm") },
   notifications: { create(id, o) { notes.push([id, o.title, o.message]); }, onClicked: on("click"), clear() {} },
-  action: { async setBadgeText() {}, async setBadgeBackgroundColor() {} }, tabs: { create() {} },
+  action: { async setBadgeText() {}, async setBadgeBackgroundColor() {} }, tabs: { create() {}, onRemoved: { addListener() {} } },
 };
 let lastEp = { season_number: 5, episode_number: 3 };
 globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => ({

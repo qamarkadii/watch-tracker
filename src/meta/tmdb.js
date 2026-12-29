@@ -111,6 +111,17 @@ export async function season(tvId, n) {
 }
 
 // New releases in a date range (calendar). Most popular first, no adult titles.
+// Any movie or show by name, for the library's search box (best match first, as TMDB ranks them).
+export async function findAnything(query) {
+  const d = await call("/search/multi", { query, include_adult: "false", language: "en-US", page: 1 });
+  return (d.results || []).filter(x => (x.media_type === "movie" || x.media_type === "tv") && !x.adult).map(x => {
+    const date = x.release_date || x.first_air_date || null;
+    return { source: "tmdb", type: x.media_type, id: x.id, name: x.title || x.name, date, year: date ? +date.slice(0, 4) : null,
+      poster: x.poster_path ? IMG + x.poster_path : null, genreIds: x.genre_ids || [],
+      isAnime: x.media_type === "tv" && (x.genre_ids || []).includes(16) && x.original_language === "ja" };
+  });
+}
+
 export async function discover(kind, from, to) {
   const movie = kind === "movie";
   const d = await call(`/discover/${movie ? "movie" : "tv"}`, {

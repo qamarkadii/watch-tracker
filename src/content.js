@@ -78,6 +78,203 @@
     });
   }
 
+  // --- Open a title for the extension ---------------------------------------------------------
+  // Only does something in a tab the extension opened to find a title (background "openOnSite").
+  // It reads the site's own Browse lists for the title's year, several pages at once, and opens the
+  // link with that exact name. Without a year it tries the site's search box instead.
+  // Any click or key press by you stops it.
+  if (isTop) findForExtension().catch(() => {});
+
+  async function findForExtension() {
+    const step = (name, more = {}) => chrome.runtime.sendMessage({ type: "openStep", step: name, ...more });
+    const task = (await step("start"))?.task;
+    if (!task) return;
+    const name = task.names[0];
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    if (/\/(signin|signup|onboarding|login)/i.test(location.pathname)) { step("stop").catch(() => {}); return note(`Sign in, then press ▶ on "${name}" again.`, 12000); }
+
+    let stopped = false;
+    const stop = e => { if (e.isTrusted && !stopped) { stopped = true; note(null); step("stop").catch(() => {}); } };
+    addEventListener("pointerdown", stop, true);
+    addEventListener("keydown", stop, true);
+
+    // --- on the title's own page: follow its play button ---
+    if (task.play) {
+      const { id, episode } = task.play;
+      const film = task.kind === "movie";
+      const link = () => [...document.querySelectorAll(`a[href*="/watch/${id}"]`)].map(a => new URL(a.href, location.href))
+        .find(u => u.origin === location.origin && u.pathname === `/watch/${id}` && (film || u.searchParams.get("episode_id") === episode));
+      let to = null;
+      if (location.pathname.startsWith(`/title/${id}`) && (film || episode)) {
+        note(`Opening "${name}"…`);
+        for (let i = 0; i < 20 && !stopped && !(to = link()); i++) await pause(250);
+      }
+      if (stopped) return;
+      stopped = true;
+      await step("stop");
+      if (to) location.assign(to.href);
+      else if (!location.pathname.startsWith(`/title/${id}`)) note(`FaselPlus didn't open the page of "${name}".`, 12000);
+      else note(film ? "Press the yellow play button to start." : "Pick the episode you want.", 5000);
+      return;
+    }
+    note(`Finding "${name}"…`);
+
+    // --- Browse lists ---
+    if (task.year && !task.searched) {
+      const lists = await browseLists(task, pause);
+      let failed = 0, read = 0;
+      for (const filters of lists) {
+        for (let page = 1, end = false; !end && page < 200; page += 6) {
+          const got = await Promise.all([0, 1, 2, 3, 4, 5].map(i => browsePage(filters, page + i)));
+          if (stopped) return;
+          const ok = got.filter(Boolean);
+          failed += got.length - ok.length; read += ok.length;
+          const r = await step("links", { links: ok.flatMap(g => g.links) });
+          if (stopped) return;
+          if (r?.url) { note(`Opening "${name}"…`); location.assign(r.url); return; }
+          end = !ok.length || ok.some(g => g.last);
+        }
+        if (failed > 11) break;                            // the site is down: don't keep you waiting
+      }
+      if (read || failed) {
+        stopped = true;
+        step("stop").catch(() => {});
+        return note(failed ? `FaselPlus isn't loading its lists properly right now, so I may have missed "${name}". Try again in a bit.`
+          : `Couldn't find "${name}" on FaselPlus. If it's there, open it once and I'll remember it.`, 12000);
+      }
+    }
+
+    // --- the site's search box ---
+    let sentLinks = "", searchedAt = 0, submitted = false, revealed = false, box = null;
+    const start = Date.now();
+    while (!stopped && Date.now() - start < 20000) {
+      const links = pageLinks();
+      const sig = links.map(l => l.url).join();
+      if (sig !== sentLinks) {
+        sentLinks = sig;
+        const r = await step("links", { links });
+        if (stopped) return;
+        if (r?.url) { note(`Opening "${name}"…`); location.assign(r.url); return; }
+      }
+      const waited = Date.now() - start;
+      if (!task.searched && !searchedAt && waited > 1500) {
+        box = searchBox();
+        if (box) {
+          searchedAt = Date.now();
+          await step("searched");
+          if (stopped) return;
+          typeInto(box, name);
+        } else if (!revealed) { revealed = true; searchIcon()?.click(); }
+        else if (waited > 6000) break;
+      } else if (searchedAt && !submitted && Date.now() - searchedAt > 2000) {
+        submitted = true;                    // no live results showed up: press Enter for real
+        submit(box);
+      } else if (task.searched && waited > 10000) break;
+      await pause(400);
+    }
+    if (stopped) return;
+    stopped = true;
+    step("stop").catch(() => {});
+    note(`Couldn't find "${name}" on FaselPlus. If it's there, open it once and I'll remember it.`, 12000);
+  }
+
+  // Which Browse lists to read: the title's year first, then the years beside it (the site and TMDB
+  // sometimes disagree), then that year with every type. Years are the site's own numbers, so they're
+  // read from the page's drop-down.
+  const SITE_KINDS = { movie: "foreign_movies", series: "series", anime: "anime_series" };
+  async function browseLists(task, pause) {
+    if (location.pathname.replace(/\/$/, "") !== "/explore") return [];
+    for (let i = 0; i < 20 && !document.querySelector('select[name="years"]'); i++) await pause(250);
+    const year = d => [...document.querySelectorAll('select[name="years"] option')].find(o => o.textContent.trim() === String(task.year + d))?.value;
+    const kind = SITE_KINDS[task.kind];
+    return [[kind, 0], [kind, 1], [kind, -1], [null, 0]].filter(([k, d]) => year(d) && (k || !d))
+      .map(([k, d]) => ({ ...(k && { title_type: k }), years: year(d) }));
+  }
+
+  // One page (24 titles) of a Browse list, the same way the site's own page asks for it. Null if it failed twice.
+  async function browsePage(filters, page) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch("/api/explore", { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" },
+          body: new URLSearchParams({ ...filters, page_number: page }), signal: AbortSignal.timeout(12000) });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const cards = new DOMParser().parseFromString(data.html || "", "text/html").querySelectorAll(".card-visible a[href]");
+        return { links: pageLinks(cards), last: cards.length < 24 || !data.nextPage };
+      } catch { /* slow or broken answer: once more */ }
+    }
+    return null;
+  }
+
+  function pageLinks(anchors = document.querySelectorAll("a[href]")) {
+    const out = [];
+    const short = x => (x || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    for (const a of anchors) {
+      let url; try { url = new URL(a.href, location.href); } catch { continue; }
+      if (url.origin !== location.origin || url.pathname === "/" || url.href.split("#")[0] === location.href.split("#")[0]) continue;
+      // The name is sometimes next to the poster link, inside the same card.
+      let card = a;
+      while (card.parentElement && card.parentElement !== document.body
+        && new Set([...card.parentElement.querySelectorAll("a[href]")].map(x => x.href)).size === 1) card = card.parentElement;
+      const raw = [a.getAttribute("title"), a.getAttribute("aria-label"), ...[...card.querySelectorAll("img[alt]")].map(i => i.alt),
+        ...[...card.querySelectorAll('[class*="title" i], [class*="name" i], h1, h2, h3, h4, h5, h6')].slice(0, 6).map(n => n.textContent), a.textContent, card.textContent]
+        .map(short).filter(Boolean);
+      const names = new Set();
+      for (const r of raw) {
+        const clean = WTReader.cleanTitle(r).replace(/\s*\d+\.\d$/, "").trim();
+        for (const n of [r, clean, clean.replace(/\s+(19|20)\d{2}$/, "")]) {
+          if (!n) continue;
+          names.add(n);
+          if (/[\u0600-\u06ff]/.test(n) && /[a-z]/i.test(n)) names.add(short(n.replace(/[\u0600-\u06ff]+/g, " ")));
+        }
+      }
+      if (names.size) out.push({ url: url.href, names: [...names], text: raw.join(" ") });
+      if (out.length >= 600) break;
+    }
+    return out;
+  }
+
+  const SEARCH_WORD = /search|بحث|ابحث/i;
+  const visible = n => !!n.getClientRects().length && getComputedStyle(n).visibility !== "hidden";
+  function searchBox() {
+    const boxes = [...document.querySelectorAll("input")].filter(i => /^(text|search)$/.test(i.type) && !i.disabled && !i.readOnly && visible(i));
+    return boxes.find(i => i.type === "search")
+      || boxes.find(i => SEARCH_WORD.test([i.name, i.id, i.className, i.placeholder, i.getAttribute("aria-label"), i.form?.action, i.form?.className, i.form?.id].join(" ")))
+      || boxes.find(i => /^(q|s|query|keyword|term)$/i.test(i.name)) || null;
+  }
+  function searchIcon() {
+    return [...document.querySelectorAll('a, button, [role="button"], [class*="search" i]')].find(n => visible(n)
+      && !/^(INPUT|FORM)$/.test(n.tagName) && n.textContent.trim().length < 30
+      && SEARCH_WORD.test([n.className?.baseVal ?? n.className, n.id, n.title, n.getAttribute("aria-label"), n.getAttribute("href"), n.textContent,
+        n.querySelector("i, svg, img")?.getAttribute("class")].join(" ")));
+  }
+  function typeInto(input, text) {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, text);
+    for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: text.slice(-1), bubbles: true }));
+  }
+  function submit(input) {
+    const enter = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    const go = input.dispatchEvent(new KeyboardEvent("keydown", enter));
+    input.dispatchEvent(new KeyboardEvent("keyup", enter));
+    if (go && input.form) input.form.requestSubmit();
+  }
+
+  let noteHost = null;
+  function note(text, hideAfter = 0) {
+    noteHost?.remove(); noteHost = null;
+    if (!text) return;
+    const host = noteHost = document.createElement("div");
+    host.style.cssText = "position:fixed;right:24px;bottom:24px;z-index:2147483647;";
+    const div = document.createElement("div");
+    div.dir = "ltr"; div.textContent = text;
+    div.style.cssText = "max-width:330px;padding:12px 16px;border-radius:14px;font:600 14px Inter,'Segoe UI',system-ui,sans-serif;color:#F2F0FF;background:rgba(23,22,58,.94);border:1px solid rgba(185,140,255,.45);box-shadow:0 0 30px rgba(124,92,255,.35)";
+    host.attachShadow({ mode: "open" }).append(div);
+    document.documentElement.append(host);
+    if (hideAfter) setTimeout(() => host.remove(), hideAfter);
+  }
+
   // --- Rate it when it ends ------------------------------------------------------------------
   let rateHost = null;
   function placeRateHost() {

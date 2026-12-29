@@ -3,6 +3,7 @@
 import * as tmdb from "./tmdb.js";
 import * as anilist from "./anilist.js";
 import { getTitle, putTitle } from "../db.js";
+import { titleId } from "../recs/availability.js";
 
 const STALE_MS = 30 * 24 * 3600 * 1000; // refresh details after 30 days
 const SURE = 0.8;                         // below this, the title goes to "Needs a match"
@@ -16,14 +17,18 @@ export function norm(s) {
     .replace(/\s+/g, " ").trim();
 }
 
+// The part number in a name: "Frozen II" and "Frozen 2" -> "2", "Frozen" -> "". Years don't count.
+const partNumber = s => (titleId(s).match(/(?<!\S)\d{1,3}(?!\S)/g) || []).filter(n => n !== "1").join();
+
 export function similarity(a, b) {
+  const otherPart = partNumber(a) !== partNumber(b);
   a = norm(a); b = norm(b);
   if (!a || !b) return 0;
   if (a === b) return 1;
   if (a.length > 3 && b.length > 3 && (a.includes(b) || b.includes(a))) {
     // "Dark" inside "Dark Matter" is only a partial match: score by how much of the name is covered.
     const [short, long] = a.length < b.length ? [a, b] : [b, a];
-    return 0.6 + 0.4 * (short.length / long.length);
+    return Math.min(otherPart ? 0.7 : 1, 0.6 + 0.4 * (short.length / long.length));   // a sequel is never a sure match
   }
   const A = new Set(a.split(" ")), B = new Set(b.split(" "));
   const inter = [...A].filter(x => B.has(x)).length;

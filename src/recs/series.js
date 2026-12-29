@@ -1,12 +1,12 @@
 // series.js — movie series (Harry Potter, Avengers…): how far you are and which film is next.
 import { genresFromTmdbIds } from "./genres.js";
-import { similarity } from "../meta/match.js";
+import { sameTitle } from "./availability.js";
 
 function watchedPart(part, titles) {
   return titles.find(t =>
     t.status === "finished" &&
-    ((t.match?.source === "tmdb" && t.match?.type === "movie" && t.match.id === part.id) ||
-     similarity(t.meta?.name || t.rawTitle, part.name) >= 0.95));
+    (t.match?.source === "tmdb" && t.match.type === "movie" ? t.match.id === part.id
+      : t.kind === "movie" && sameTitle(t.meta?.name || t.rawTitle, part.name)));
 }
 
 /**
